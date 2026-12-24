@@ -51,7 +51,7 @@ const marker = 'COSMO_DUAL_WINDOWS_LAUNCHER';
 
 export async function bundle() {
   const names = ['theme.css', 'space.glsl', 'language.js', 'dashboard.js', 'localization.js', 'effort.js',
-    'caret.js', 'code-rain.js', 'splash-sound.js', 'splash.js', 'scene.js', 'renderer.js'];
+    'caret.js', 'sidebar-loader.js', 'code-rain.js', 'splash-sound.js', 'splash.js', 'scene.js', 'renderer.js'];
   const [icon, css, glsl, ...scripts] = await Promise.all([
     fs.readFile(path.join(sourceAssets, 'settings-icon.png')), ...names.map(read),
   ]);

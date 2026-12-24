@@ -925,7 +925,7 @@ test('auto-yield detects external plugins, localized chrome, and rolls back on c
 });
 
 test('injected renderer sources emit zero console calls and define __cosmicOrigin as non-enumerable', async () => {
-  const files = ['renderer.js', 'scene.js', 'dashboard.js', 'effort.js', 'localization.js', 'language.js', 'code-rain.js', 'splash.js', 'splash-sound.js'];
+  const files = ['renderer.js', 'scene.js', 'dashboard.js', 'effort.js', 'localization.js', 'language.js', 'sidebar-loader.js', 'code-rain.js', 'splash.js', 'splash-sound.js'];
   const contents = await Promise.all(files.map(f => readFile(new URL('../src/' + f, import.meta.url), 'utf8')));
   for (let i = 0; i < files.length; i++) {
     assert.ok(!/\bconsole\s*\./.test(contents[i]), files[i] + ' must not write to host console');

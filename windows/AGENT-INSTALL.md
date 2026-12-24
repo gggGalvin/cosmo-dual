@@ -1,6 +1,6 @@
 # 给 Windows 安装 Agent 的任务说明（Cosmo Dual）
 
-你需要在用户的 Windows 10/11 电脑上自动安装并验收 `Cosmo Dual`（Windows 版 `0.2.20`）Antigravity 主题插件。插件包含深空 / 白夜星云动态主题、冷启动动画与音效、九语界面（默认自动礼让防冲突）、推理强度滑杆、本地用量 / 配额看板（完整展示 5h 与周配额）、跨重启偏好持久化，以及自动为现有原版 Antigravity 快捷方式补加 `--remote-debugging-port=0`（点击原图标一步启动即挂载，卸载时完整还原）。
+你需要在用户的 Windows 10/11 电脑上自动安装并验收 `Cosmo Dual`（Windows 版 `0.2.21`）Antigravity 主题插件。插件包含深空 / 白夜星云动态主题、冷启动动画与音效、九语界面（默认自动礼让防冲突）、推理强度滑杆、本地用量 / 配额看板（完整展示 5h 与周配额）、跨重启偏好持久化，以及自动为现有原版 Antigravity 快捷方式补加 `--remote-debugging-port=0`（点击原图标一步启动即挂载，卸载时完整还原）。
 
 **执行原则**：全流程尽量自动完成，无需向用户反复确认；只有在检测到 Antigravity 已在运行且无本地桥接、需要用户先保存工作再重启时，才提示用户确认。
 
@@ -8,18 +8,18 @@
 
 ## 第一步：准备安装目录
 
-1. 确认你已经拿到安装包 `cosmo-dual-windows-0.2.20.zip`（或已解压的插件文件夹）。
+1. 确认你已经拿到安装包 `cosmo-dual-windows-0.2.21.zip`（或已解压的插件文件夹）。
 2. 如果拿到的是 `.zip` 压缩包，先完整解压到一个固定目录（不要直接在压缩包内运行，也不要解压到马上会清空的临时目录）。例如解压到 `%LOCALAPPDATA%\Cosmo Dual\package`：
 
 ```powershell
-$zipPath = "<替换为压缩包的实际完整路径>\cosmo-dual-windows-0.2.20.zip"
+$zipPath = "<替换为压缩包的实际完整路径>\cosmo-dual-windows-0.2.21.zip"
 $extractDir = Join-Path $env:LOCALAPPDATA "Cosmo Dual\package"
 if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
 Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
 Set-Location $extractDir
 ```
 
-> 如果解压后目录内多了一层 `cosmo-dual-windows-0.2.20` 子目录，请 `Set-Location` 进入包含 `run-windows.ps1` 和 `cosmo-dual-windows.mjs` 的那一层目录。
+> 如果解压后目录内多了一层 `cosmo-dual-windows-0.2.21` 子目录，请 `Set-Location` 进入包含 `run-windows.ps1` 和 `cosmo-dual-windows.mjs` 的那一层目录。
 
 ---
 
@@ -29,7 +29,7 @@ Set-Location $extractDir
 - 自动卸载当前窗口中的旧版挂载并停止旧版后台监视进程；
 - 自动将旧版目录备份到 `%LOCALAPPDATA%\Cosmo Dual\backup-*`（并迁出旧版 `Cosmic Origin` 及 `.gemini\config\plugins\cosmic-origin`），绝不删除备份；
 - 自动保留原有 `%LOCALAPPDATA%\Cosmo Dual\config.json`（动态效果模式、语言、开机动画等已保存偏好不会丢失）；
-- 自动替换为 `0.2.20` 新文件、为桌面 / 开始菜单 / 任务栏现有的原版 Antigravity 快捷方式补加 `--remote-debugging-port=0`（卸载时完整还原）、更新 `Cosmo Dual` 快捷方式和开机自启并启动新版后台进程；如果 Antigravity 已带着本地桥接打开，新版监视器会自动将新版本挂载到窗口中（若提示当前窗口无桥接，按第三步处理即可）。
+- 自动替换为 `0.2.21` 新文件、为桌面 / 开始菜单 / 任务栏现有的原版 Antigravity 快捷方式补加 `--remote-debugging-port=0`（卸载时完整还原）、更新 `Cosmo Dual` 快捷方式和开机自启并启动新版后台进程；如果 Antigravity 已带着本地桥接打开，新版监视器会自动将新版本挂载到窗口中（若提示当前窗口无桥接，按第三步处理即可）。
 
 **注意**：不要调用 `install.cmd` / `status.cmd` 等 `.cmd` 包装器（它们末尾带 `pause`，会阻塞自动化终端）。直接调用 `run-windows.ps1`：
 
@@ -77,7 +77,7 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\run-windows.ps
 3. `"bridgeReady": true`
 4. `"appPath"` 指向真实存在的 `Antigravity.exe`
 5. `"windows"` 数组至少包含 1 项，且 `windows[0]` 满足：
-   - `"version"` 为 `"0.2.20"`（与包内 `plugin.json` 一致）
+   - `"version"` 为 `"0.2.21"`（与包内 `plugin.json` 一致）
    - `"renderer"` 为 `"webgl"` 或 `"fallback"`（优先 `"webgl"`，无独立 GPU 或远程桌面时 `"fallback"` 也可正常运行全部 Canvas 动画）
    - `"page"` 有值（如 `"home"` 或 `"chat"`）
 6. 检查动画状态与原快捷方式字段：
@@ -151,7 +151,7 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\run-windows.ps
 ## 完成汇报格式
 
 全部完成并验收通过后，向用户简明汇报：
-1. 插件安装路径与版本号（`0.2.20`）
+1. 插件安装路径与版本号（`0.2.21`）
 2. `status` 的关键验收结果（`installed`、`watcher`、`bridgeReady`、`renderer`、`theme`、`mode`、`patchedShortcuts`）
 3. 告知用户日后**直接点击原有的桌面 / 开始菜单 / 任务栏 Antigravity 图标**即可自动挂载 Cosmo Dual 并播放启动动画（卸载时会自动还原原快捷方式；浅色/深色主题自动跟随、设置位于「设置 → 外观 → Cosmo Dual」且重启后自动记住上次选择的动态模式）
 4. 如有仍需用户配合的事项（例如保存后重启），一并清晰提示。

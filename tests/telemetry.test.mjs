@@ -915,3 +915,183 @@ test('smooth caret glides smoothly, thickens while typing, and hides on static m
   instance.destroy();
   assert.equal(caretNode.isConnected, false);
 });
+
+test('composer telemetry renders icon-only split-half quota ring with hover popover showing 5h and weekly usage', async () => {
+  const makeNode = tag => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      children: [],
+      dataset: {},
+      style: {},
+      isConnected: false,
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'class') this.className = String(v); },
+      getAttribute: k => attrs.get(k) ?? null,
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) || [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      dispatch(type) {
+        for (const fn of listeners.get(type) || []) fn({});
+      },
+      append(...items) {
+        for (const item of items) { item.isConnected = true; this.children.push(item); }
+      },
+      replaceChildren(...items) {
+        this.children = [...items];
+        for (const item of items) item.isConnected = true;
+      },
+      remove() { this.isConnected = false; },
+    };
+    return node;
+  };
+  const findAll = (root, pred, out = []) => {
+    if (pred(root)) out.push(root);
+    for (const child of root.children || []) findAll(child, pred, out);
+    return out;
+  };
+  const now = Date.now();
+  const initialGroups = [
+    {
+      displayName: 'Gemini Models',
+      buckets: [
+        { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.84, resetTime: now + 3600_000 },
+        { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.57, resetTime: now + 86400_000 },
+      ],
+    },
+    {
+      displayName: 'Claude and GPT models',
+      buckets: [
+        { bucketId: '3p-5h', window: '5h', remainingFraction: 0.25, resetTime: now + 3600_000 },
+        { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.0, resetTime: now + 86400_000 },
+      ],
+    },
+  ];
+  const store = new Map([
+    ['cosmic-origin:quota-state', JSON.stringify({ at: now, groups: initialGroups })],
+  ]);
+  const document = new EventTarget();
+  document.body = makeNode('body');
+  document.createElement = makeNode;
+  document.createElementNS = (_, tag) => makeNode(tag);
+  const timers = new Map();
+  let seq = 0;
+  let quotaRpcCalls = 0;
+  const [create, createLanguage] = runInNewContext(source + '\n[makeCosmicComposerTelemetry, makeCosmicLanguage];', {
+    document,
+    AbortController,
+    localStorage: {
+      getItem: k => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, String(v)),
+    },
+    setTimeout(callback, delay) { timers.set(++seq, { callback, delay }); return seq; },
+    clearTimeout(id) { timers.delete(id); },
+  });
+  let chip;
+  const modelTrigger = { dataset: { modelLabel: 'Gemini 4 Neon (High)' } };
+  const toolbar = {
+    contains: el => Boolean(el.isConnected),
+    querySelector: () => null,
+    append(el) { chip = el; el.isConnected = true; },
+  };
+  const card = {
+    isConnected: true,
+    querySelector(sel) {
+      if (sel.includes('bottom-toolbar')) return toolbar;
+      if (sel.includes('model-selector-trigger')) return modelTrigger;
+      return null;
+    },
+  };
+  const telemetry = create(() => ({
+    async retrieveUserQuotaSummary() { quotaRpcCalls++; return {}; },
+    async getCascadeTrajectory() {
+      return {
+        trajectory: {
+          generatorMetadata: [{
+            metadata: {
+              case: 'chatModel',
+              value: {
+                usage: { inputTokens: 100, cacheReadTokens: 20 },
+                chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 430, maxContextTokens: 1000 } },
+              },
+            },
+          }],
+        },
+      };
+    },
+  }), createLanguage());
+
+  const runNext = () => {
+    const [id, task] = timers.entries().next().value;
+    timers.delete(id);
+    return task.callback();
+  };
+
+  telemetry.update({ getAttribute: () => 'c-quota' }, card, false);
+  await runNext();
+
+  // Order: quotaMeter (leftmost) -> sep -> meta -> sep -> contextMeter
+  assert.equal(chip.children[0].className, 'cosmic-quota-meter');
+  assert.equal(chip.children[1].className, 'cosmic-composer-sep');
+  assert.equal(chip.children[2].className, 'cosmic-composer-meta');
+  assert.equal(chip.children[4].className, 'cosmic-context-meter');
+
+  // Icon-only: no inline numeric label inside quotaMeter
+  const qMeter = chip.children[0];
+  assert.equal(qMeter.children.length, 1);
+  assert.equal(qMeter.children[0].className, 'cosmic-quota-ring');
+  assert.equal(findAll(qMeter, n => n.className === 'cosmic-quota-label').length, 0);
+  assert.equal(qMeter.getAttribute('title'), null);
+
+  const topArc = findAll(qMeter, n => n.className.includes('cosmic-quota-arc-5h'))[0];
+  const bottomArc = findAll(qMeter, n => n.className.includes('cosmic-quota-arc-weekly'))[0];
+  assert.equal(qMeter.getAttribute('data-level'), 'normal');
+  assert.equal(topArc.getAttribute('data-level'), 'normal');
+  assert.equal(bottomArc.getAttribute('data-level'), 'normal');
+  assert.ok(parseFloat(topArc.getAttribute('stroke-dashoffset')) < parseFloat(bottomArc.getAttribute('stroke-dashoffset')));
+
+  // Hover opens themed popover showing 5h & weekly quotas
+  qMeter.dispatch('pointerenter');
+  const popover = document.body.children.find(n => n.className === 'cosmic-quota-popover');
+  assert.ok(popover, 'hover should mount popover on document.body');
+  assert.equal(popover.dataset.open, 'true');
+  const row5h = findAll(popover, n => n.getAttribute('data-window') === '5h')[0];
+  const rowW = findAll(popover, n => n.getAttribute('data-window') === 'weekly')[0];
+  assert.equal(row5h.getAttribute('data-level'), 'normal');
+  assert.equal(rowW.getAttribute('data-level'), 'normal');
+  assert.ok(row5h.children[2].textContent.includes('84%'));
+  assert.ok(rowW.children[2].textContent.includes('57%'));
+  qMeter.dispatch('pointerleave');
+  assert.equal(popover.dataset.open, undefined);
+
+  // Switch active model to Claude -> updates arcs and popover (5h=25% warn, weekly=0% critical + empty) without RPC
+  modelTrigger.dataset.modelLabel = 'Claude Opus 5.5';
+  telemetry.update({ getAttribute: () => 'c-quota' }, card, false);
+  assert.equal(qMeter.getAttribute('data-level'), 'critical');
+  assert.equal(topArc.getAttribute('data-level'), 'warn');
+  assert.equal(bottomArc.getAttribute('data-level'), 'critical');
+  assert.equal(bottomArc.getAttribute('data-empty'), 'true');
+  assert.equal(row5h.getAttribute('data-level'), 'warn');
+  assert.equal(rowW.getAttribute('data-level'), 'critical');
+  assert.ok(row5h.children[2].textContent.includes('25%'));
+  assert.ok(rowW.children[2].textContent.includes('0%'));
+  assert.equal(quotaRpcCalls, 0, 'composer quota ring must never trigger cloud RPCs');
+
+  // Verify theme CSS defines distinct 5h/weekly colors and warn/critical colors in dark and cosmic-dawn themes
+  const css = await readFile(new URL('../src/theme.css', import.meta.url), 'utf8');
+  assert.match(css, /\.cosmic-quota-arc-5h\s*\{[^}]*stroke:\s*#67d4ef;/);
+  assert.match(css, /\.cosmic-quota-arc-weekly\s*\{[^}]*stroke:\s*#b295ff;/);
+  assert.match(css, /\.cosmic-quota-arc\[data-level="warn"\]\s*\{[^}]*stroke:\s*#f0b963;/);
+  assert.match(css, /\.cosmic-quota-arc\[data-level="critical"\]\s*\{[^}]*stroke:\s*#f2747a;/);
+  assert.match(css, /html\[data-theme="cosmic-dawn"\] \.cosmic-quota-arc-5h\s*\{[^}]*stroke:\s*#7ea8e8;/);
+  assert.match(css, /html\[data-theme="cosmic-dawn"\] \.cosmic-quota-arc-weekly\s*\{[^}]*stroke:\s*#ba96df;/);
+  assert.match(css, /html\[data-theme="cosmic-dawn"\] \.cosmic-quota-arc\[data-level="warn"\]\s*\{[^}]*stroke:\s*#e2a568;/);
+  assert.match(css, /html\[data-theme="cosmic-dawn"\] \.cosmic-quota-arc\[data-level="critical"\]\s*\{[^}]*stroke:\s*#de6f8a;/);
+
+  telemetry.destroy();
+  assert.equal(popover.isConnected, false);
+});

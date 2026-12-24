@@ -80,6 +80,7 @@ const COSMIC_MESSAGES = {
   conversationUsage: ['对话用量', '對話用量', 'Conversation usage', '会話の使用状況', '대화 사용량', 'Uso de la conversación', 'Utilisation de la conversation', 'Konversationsnutzung', 'Konuşma kullanımı'],
   cache: ['缓存 {0}', '快取 {0}', 'Cache {0}', 'キャッシュ {0}', '캐시 {0}', 'Caché {0}', 'Cache {0}', 'Cache {0}', 'Önbellek {0}'],
   context: ['上下文 {0}', '上下文 {0}', 'Context {0}', 'コンテキスト {0}', '컨텍스트 {0}', 'Contexto {0}', 'Contexte {0}', 'Kontext {0}', 'Bağlam {0}'],
+  quota: ['额度', '額度', 'Quota', '残量', '할당량', 'Cuota', 'Quota', 'Kontingent', 'Kota'],
 };
 
 function resolveAutoLanguage() {

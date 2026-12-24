@@ -121,6 +121,15 @@ test('splash dynamically switches brand gradients when light mode hydrates after
   assert.equal(type.children[0].getAttribute('stop-color'), '#5146A8');
   assert.equal(type.children[1].getAttribute('stop-color'), '#7668E8');
   assert.equal(type.children[2].getAttribute('stop-color'), '#6289ED');
+  const findByClass = (node, cls) => {
+    if (node.getAttribute?.('class') === cls) return node;
+    for (const c of node.children || []) { const hit = findByClass(c, cls); if (hit) return hit; }
+  };
+  const orbitBloom = findByClass(overlay, 'cosmic-splash-orbit-bloom');
+  const haloGrad = findById(overlay, 'cosmic-splash-halo');
+  assert.equal(orbitBloom.getAttribute('stroke'), '#ffffff');
+  assert.equal(haloGrad.children[0].getAttribute('stop-color'), '#ffffff');
+  assert.ok(!source.includes("dawn: '#5146A8'"), 'light-mode ribbons must not use dark indigo for glow trails');
 
   splash.setTheme(false);
   assert.equal(ink.children[0].getAttribute('stop-color'), '#f4ecff');
@@ -145,4 +154,44 @@ test('splash and scene avoid per-frame blur filters, shadowBlur, and setTimeout 
   assert.ok(!drawRibbonsBlock.includes('createRadialGradient'), 'splash ribbons must use cached head sprites instead of per-frame createRadialGradient');
   assert.ok(!cssSource.match(/\.cosmic-splash-orbit-bloom\s*\{[^}]*filter:\s*blur/));
   assert.ok(!cssSource.match(/@keyframes\s+cosmic-splash-depart\s*\{[\s\S]*?\n\}/)[0].includes('filter:'));
+  assert.match(sceneSource, /const webglStep = 0;/, 'planet WebGL pass must not be artificially throttled during splash');
+  assert.ok(!sceneSource.includes('(!focused && splash)'), 'cold-start splash must not drop to 30fps before focus settles');
+  const dawnStrokesMatch = source.match(/const dawnStrokes = \[([\s\S]*?)\];/);
+  assert.ok(dawnStrokesMatch, 'dawnStrokes should exist');
+  const dawnStrokePasses = (dawnStrokesMatch[1].match(/width:/g) || []).length;
+  assert.ok(dawnStrokePasses <= 4, 'dawnStrokes should stay <= 4 passes to keep 2D splash light');
+});
+
+test('splash orbital ring sandwiches the logo mark and moves the spark between back and front groups', () => {
+  const { splash, overlay } = fixture();
+  const svg = overlay.children[0];
+  const floating = svg.children[1];
+  const children = floating.children;
+  // Expected order inside floating: halo, orbitalBack, mark, scan, orbitalFront
+  assert.equal(children.length, 5);
+  const orbitalBack = children[1];
+  const mark = children[2];
+  const orbitalFront = children[4];
+  assert.equal(orbitalBack.getAttribute('transform'), 'rotate(-26 219 102)');
+  assert.equal(orbitalFront.getAttribute('transform'), 'rotate(-26 219 102)');
+  assert.equal(orbitalBack.children[0].getAttribute('d'), 'M83 102 A136 28 0 1 1 355 102');
+  assert.equal(orbitalFront.children[0].getAttribute('d'), 'M355 102 A136 28 0 1 1 83 102');
+  assert.ok(mark.getAttribute('d').startsWith('M173 147'));
+
+  const frontCountBefore = orbitalFront.children.length;
+  // Advance into front-arc phase (~2.6s -> orbitProgress ~0.72 -> distance ~0.66 >= 0.5)
+  splash.advance(2.6, false);
+  assert.equal(orbitalFront.children.length, frontCountBefore + 1, 'spark should move into orbitalFront on the front half');
+
+  // Advance back into rear-arc phase (~3.8s -> distance ~0.92 + 0.82*0.15 = 1.043 -> phase ~0.043 < 0.5)
+  splash.advance(1.2, false);
+  const backHasSpark = orbitalBack.children.includes(orbitalFront.children[frontCountBefore]);
+  assert.ok(backHasSpark, 'spark should return to orbitalBack on the back half');
+
+  // Verify front canvas sits after SVG brand art and front ring uses its own brighter gradient
+  const frontCanvas = overlay.children[1];
+  assert.ok(frontCanvas, 'front energy canvas should be appended after brand SVG');
+  assert.equal(frontCanvas.className, 'cosmic-splash-front-energy');
+  assert.equal(orbitalFront.children[0].getAttribute('stroke'), 'url(#cosmic-splash-orbit-front)');
+  splash.destroy();
 });

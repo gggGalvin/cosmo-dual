@@ -1,3 +1,106 @@
+const COSMIC_QUOTA_STATE_KEY = 'cosmic-origin:quota-state';
+const COSMIC_QUOTA_CACHE_MAX_MS = 3600000;
+const cosmicQuotaListeners = new Set();
+
+function cosmicNormalizeResetTime(value) {
+  if (value && typeof value === 'object' && value.seconds != null) {
+    return { seconds: Number(value.seconds), nanos: Number(value.nanos ?? 0) };
+  }
+  return value ?? null;
+}
+
+function cosmicMapQuotaGroups(groups) {
+  return groups.map(group => ({
+    displayName: group.displayName,
+    buckets: group.buckets?.map(bucket => ({
+      bucketId: bucket.bucketId, window: bucket.window, disabled: bucket.disabled,
+      remaining: bucket.remaining, remainingFraction: bucket.remainingFraction,
+      resetTime: cosmicNormalizeResetTime(bucket.resetTime),
+    })),
+  }));
+}
+
+function cosmicReadStoreQuota(client) {
+  try {
+    const store = client?.getModelQuotaStore?.();
+    const queries = store?.getState?.()?.modelQuotaApi?.queries;
+    if (!queries || typeof queries !== 'object') return null;
+    let best = null;
+    for (const entry of Object.values(queries)) {
+      const groups = entry?.data?.groups;
+      if (!Array.isArray(groups) || !groups.length) continue;
+      const ts = Number(entry.fulfilledTimeStamp || entry.startedTimeStamp || 0);
+      if (!best || ts >= best.ts) best = { ts, groups };
+    }
+    return best ? { ts: best.ts, groups: cosmicMapQuotaGroups(best.groups) } : null;
+  } catch { return null; }
+}
+
+function cosmicReadCachedQuotaGroups() {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const parsed = JSON.parse(localStorage.getItem(COSMIC_QUOTA_STATE_KEY) || 'null');
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (Array.isArray(parsed.groups) && parsed.groups.length && Date.now() - (parsed.at || 0) < COSMIC_QUOTA_CACHE_MAX_MS) {
+      return parsed.groups;
+    }
+    return null;
+  } catch { return null; }
+}
+
+function cosmicExtractPoolQuota(groups, modelHint = '') {
+  if (!Array.isArray(groups) || !groups.length) return null;
+  const pools = [
+    { name: 'Gemini', match: /gemini|orchestrator/i },
+    { name: 'Claude / GPT', match: /claude|gpt|3p-/i },
+  ];
+  const extractPool = pool => {
+    const candidates = groups.filter(group =>
+      pool.match.test(group.displayName || '') || group.buckets?.some(bucket => pool.match.test(bucket.bucketId || '')));
+    const buckets = candidates.flatMap(group => group.buckets || []);
+    const findBucket = key => buckets.find(item => !item.disabled && item.window === key)
+      || buckets.find(item => !item.disabled && (key === '5h'
+        ? /^5\s*h(?:ours?|r)?$/i.test(item.window || '') || /(?:^|[_:-])5h(?:$|[_:-])/i.test(item.bucketId || '')
+        : /^week(?:ly)?$/i.test(item.window || '') || /(?:^|[_:-])weekly(?:$|[_:-])/i.test(item.bucketId || '')));
+    const readFraction = bucket => {
+      if (!bucket) return null;
+      const raw = bucket.remaining?.case === 'remainingFraction' ? bucket.remaining.value : bucket.remainingFraction;
+      return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : null;
+    };
+    const b5 = findBucket('5h');
+    const bw = findBucket('weekly');
+    const fiveHour = readFraction(b5);
+    const weekly = readFraction(bw);
+    if (fiveHour === null && weekly === null) return null;
+    return {
+      poolName: pool.name,
+      fiveHour,
+      weekly,
+      fiveHourReset: cosmicDate(b5?.resetTime),
+      weeklyReset: cosmicDate(bw?.resetTime),
+    };
+  };
+  const preferThirdParty = /claude|gpt|3p-/i.test(String(modelHint || ''));
+  const order = preferThirdParty ? [pools[1], pools[0]] : [pools[0], pools[1]];
+  for (const pool of order) {
+    const result = extractPool(pool);
+    if (result) return result;
+  }
+  return null;
+}
+
+function cosmicQuotaSeverity(fraction) {
+  if (fraction === null || fraction === undefined) return 'missing';
+  if (fraction <= 0.15) return 'critical';
+  if (fraction <= 0.35) return 'warn';
+  return 'normal';
+}
+
+function cosmicWorstQuotaLevel(a, b) {
+  const rank = { missing: 0, normal: 1, warn: 2, critical: 3 };
+  return (rank[b] || 0) > (rank[a] || 0) ? b : a;
+}
+
 function cosmicDate(value) {
   if (value && typeof value === 'object' && value.seconds != null) {
     return Number(value.seconds) * 1000 + Number(value.nanos ?? 0) / 1e6;
@@ -134,11 +237,11 @@ function makeCosmicDashboard(host, ui) {
     return svg;
   };
   const summaryCache = new Map();
-  const quotaStateKey = 'cosmic-origin:quota-state';
+  const quotaStateKey = COSMIC_QUOTA_STATE_KEY;
   const quotaAutoMs = 300000;
   const quotaManualMs = 15000;
   const quotaForceMs = 60000;
-  const quotaCacheMaxMs = 3600000;
+  const quotaCacheMaxMs = COSMIC_QUOTA_CACHE_MAX_MS;
   const quotaLimitBackoffMs = 600000;
   const quotaBaseBackoffMs = 30000;
   const quotaMaxBackoffMs = 300000;
@@ -198,10 +301,16 @@ function makeCosmicDashboard(host, ui) {
   }
   function writeSharedQuota(patch) {
     try {
-      if (typeof localStorage === 'undefined') return;
-      const current = readSharedQuota() || {};
-      localStorage.setItem(quotaStateKey, JSON.stringify({ ...current, ...patch }));
+      if (typeof localStorage !== 'undefined') {
+        const current = readSharedQuota() || {};
+        localStorage.setItem(quotaStateKey, JSON.stringify({ ...current, ...patch }));
+      }
     } catch {}
+    if (Array.isArray(patch?.groups)) {
+      for (const fn of cosmicQuotaListeners) {
+        try { fn(patch.groups); } catch {}
+      }
+    }
   }
   syncSharedQuota();
   const panel = e('section', 'cosmic-dashboard');
@@ -344,35 +453,9 @@ function makeCosmicDashboard(host, ui) {
     if (quotaError && quotas) screen.append(status(t('quotaStale')));
   }
 
-  const normalizeResetTime = value => {
-    if (value && typeof value === 'object' && value.seconds != null) {
-      return { seconds: Number(value.seconds), nanos: Number(value.nanos ?? 0) };
-    }
-    return value ?? null;
-  };
-  const mapQuotaGroups = groups => groups.map(group => ({
-    displayName: group.displayName,
-    buckets: group.buckets?.map(bucket => ({
-      bucketId: bucket.bucketId, window: bucket.window, disabled: bucket.disabled,
-      remaining: bucket.remaining, remainingFraction: bucket.remainingFraction,
-      resetTime: normalizeResetTime(bucket.resetTime),
-    })),
-  }));
-  function readStoreQuota(client) {
-    try {
-      const store = client?.getModelQuotaStore?.();
-      const queries = store?.getState?.()?.modelQuotaApi?.queries;
-      if (!queries || typeof queries !== 'object') return null;
-      let best = null;
-      for (const entry of Object.values(queries)) {
-        const groups = entry?.data?.groups;
-        if (!Array.isArray(groups) || !groups.length) continue;
-        const ts = Number(entry.fulfilledTimeStamp || entry.startedTimeStamp || 0);
-        if (!best || ts >= best.ts) best = { ts, groups };
-      }
-      return best ? { ts: best.ts, groups: mapQuotaGroups(best.groups) } : null;
-    } catch { return null; }
-  }
+  const normalizeResetTime = cosmicNormalizeResetTime;
+  const mapQuotaGroups = cosmicMapQuotaGroups;
+  const readStoreQuota = cosmicReadStoreQuota;
   function countBuckets(groups) {
     return (groups || []).reduce((sum, g) => sum + (g.buckets?.length || 0), 0);
   }
@@ -874,8 +957,201 @@ function makeCosmicComposerTelemetry(host, ui) {
   let contextLabel;
   let metaSpan;
   let sepSpan;
+  let quotaGroups = cosmicReadCachedQuotaGroups();
+  let quotaMeter;
+  let quotaTopArc;
+  let quotaBottomArc;
+  let quotaPopover;
+  let quotaPopoverHead;
+  let quotaRow5h;
+  let quotaRow5hLabel;
+  let quotaRow5hVal;
+  let quotaRowW;
+  let quotaRowWLabel;
+  let quotaRowWVal;
+  let quotaSepSpan;
+  let quotaStoreUnsub = null;
+  let subscribedQuotaStore = null;
+  let lastQuotaStoreTs = 0;
+  let lastQuotaSig = '';
   const ringCircumference = 2 * Math.PI * 6.5;
+  const quotaHalfArcLen = 6.5 * (144 * Math.PI / 180);
   const listener = new AbortController();
+
+  function onQuotaUpdate(nextGroups) {
+    if (!Array.isArray(nextGroups) || !nextGroups.length) return;
+    quotaGroups = nextGroups;
+    localize();
+  }
+  cosmicQuotaListeners.add(onQuotaUpdate);
+
+  if (typeof addEventListener === 'function') {
+    try {
+      addEventListener('storage', event => {
+        if (event?.key === COSMIC_QUOTA_STATE_KEY) {
+          const cached = cosmicReadCachedQuotaGroups();
+          if (cached) {
+            quotaGroups = cached;
+            localize();
+          }
+        }
+      }, { signal: listener.signal });
+    } catch {}
+  }
+
+  function syncQuotaFromHost() {
+    if (!quotaGroups) {
+      const cached = cosmicReadCachedQuotaGroups();
+      if (cached) quotaGroups = cached;
+    }
+    let client = null;
+    try { client = host(); } catch { client = null; }
+    const store = client?.getModelQuotaStore?.();
+    if (store && store !== subscribedQuotaStore && typeof store.subscribe === 'function') {
+      quotaStoreUnsub?.();
+      subscribedQuotaStore = store;
+      quotaStoreUnsub = store.subscribe(() => {
+        const latest = cosmicReadStoreQuota(client);
+        if (!latest || (latest.ts && latest.ts <= lastQuotaStoreTs && quotaGroups)) return;
+        lastQuotaStoreTs = latest.ts || Date.now();
+        quotaGroups = latest.groups;
+        localize();
+      });
+    }
+    const storeQuota = cosmicReadStoreQuota(client);
+    if (storeQuota && (!quotaGroups || (storeQuota.ts && storeQuota.ts > lastQuotaStoreTs))) {
+      lastQuotaStoreTs = Math.max(lastQuotaStoreTs, storeQuota.ts || 0);
+      quotaGroups = storeQuota.groups;
+    }
+  }
+
+  function activeModelHint() {
+    const trigger = card?.querySelector?.('[data-testid="model-selector-trigger"]');
+    return trigger?.dataset?.modelLabel
+      || trigger?.getAttribute?.('data-model-label')
+      || trigger?.textContent
+      || snapshot?.name
+      || '';
+  }
+
+  function hideQuotaPopover() {
+    if (quotaPopover?.dataset) delete quotaPopover.dataset.open;
+  }
+
+  function showQuotaPopover() {
+    if (!quotaPopover || !quotaMeter) return;
+    if (typeof document !== 'undefined' && document.body?.append && !quotaPopover.isConnected) {
+      document.body.append(quotaPopover);
+    }
+    if (quotaPopover.dataset) quotaPopover.dataset.open = 'true';
+    if (typeof quotaMeter.getBoundingClientRect !== 'function'
+      || typeof quotaPopover.getBoundingClientRect !== 'function'
+      || !quotaPopover.style) return;
+    const anchor = quotaMeter.getBoundingClientRect();
+    const pop = quotaPopover.getBoundingClientRect();
+    const vw = typeof innerWidth === 'number' ? innerWidth : 1280;
+    const left = Math.max(8, Math.min(vw - pop.width - 8, anchor.left + anchor.width / 2 - pop.width / 2));
+    const above = anchor.top - pop.height - 8;
+    quotaPopover.style.left = left + 'px';
+    quotaPopover.style.top = (above >= 8 ? above : anchor.bottom + 8) + 'px';
+  }
+
+  function formatResetCompact(resetMs) {
+    if (!Number.isFinite(resetMs) || resetMs <= 0) return '';
+    const mins = Math.ceil((resetMs - Date.now()) / 60000);
+    if (mins <= 0) return ui.t('awaitingReset');
+    const hours = Math.floor(mins / 60);
+    if (hours >= 24) {
+      const dFmt = new Intl.NumberFormat(ui.code, { style: 'unit', unit: 'day', unitDisplay: 'narrow' });
+      const hFmt = new Intl.NumberFormat(ui.code, { style: 'unit', unit: 'hour', unitDisplay: 'narrow' });
+      return dFmt.format(Math.floor(hours / 24)) + ' ' + hFmt.format(hours % 24);
+    }
+    const hFmt = new Intl.NumberFormat(ui.code, { style: 'unit', unit: 'hour', unitDisplay: 'narrow' });
+    const mFmt = new Intl.NumberFormat(ui.code, { style: 'unit', unit: 'minute', unitDisplay: 'narrow' });
+    return [hours ? hFmt.format(hours) : '', mFmt.format(mins % 60)].filter(Boolean).join(' ');
+  }
+
+  function ensureQuotaMeter() {
+    if (quotaMeter) return quotaMeter;
+    const ns = 'http://www.w3.org/2000/svg';
+    const topD = 'M 2.82 6.99 A 6.5 6.5 0 0 1 15.18 6.99';
+    const bottomD = 'M 2.82 11.01 A 6.5 6.5 0 0 0 15.18 11.01';
+    const dashLen = quotaHalfArcLen.toFixed(2);
+    quotaSepSpan = document.createElement('span');
+    quotaSepSpan.className = 'cosmic-composer-sep';
+    quotaSepSpan.setAttribute('aria-hidden', 'true');
+    quotaSepSpan.textContent = '·';
+    quotaMeter = document.createElement('span');
+    quotaMeter.className = 'cosmic-quota-meter';
+    quotaMeter.tabIndex = 0;
+    quotaMeter.setAttribute('role', 'status');
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'cosmic-quota-ring');
+    svg.setAttribute('viewBox', '0 0 18 18');
+    svg.setAttribute('width', '15');
+    svg.setAttribute('height', '15');
+    svg.setAttribute('aria-hidden', 'true');
+    const makePath = (cls, d, isArc) => {
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('class', cls);
+      p.setAttribute('d', d);
+      p.setAttribute('fill', 'none');
+      p.setAttribute('stroke-width', '2.2');
+      p.setAttribute('stroke-linecap', 'round');
+      if (isArc) {
+        p.setAttribute('stroke-dasharray', dashLen);
+        p.setAttribute('stroke-dashoffset', dashLen);
+      }
+      return p;
+    };
+    const track5h = makePath('cosmic-quota-track cosmic-quota-track-5h', topD, false);
+    const trackW = makePath('cosmic-quota-track cosmic-quota-track-weekly', bottomD, false);
+    quotaTopArc = makePath('cosmic-quota-arc cosmic-quota-arc-5h', topD, true);
+    quotaBottomArc = makePath('cosmic-quota-arc cosmic-quota-arc-weekly', bottomD, true);
+    svg.append(track5h, trackW, quotaTopArc, quotaBottomArc);
+    quotaMeter.append(svg);
+
+    quotaPopover = document.createElement('div');
+    quotaPopover.className = 'cosmic-quota-popover';
+    quotaPopover.setAttribute('data-cosmic-owned', '');
+    quotaPopover.setAttribute('role', 'tooltip');
+    quotaPopoverHead = document.createElement('div');
+    quotaPopoverHead.className = 'cosmic-quota-popover-head';
+    const makeRow = winKey => {
+      const row = document.createElement('div');
+      row.className = 'cosmic-quota-popover-row';
+      row.setAttribute('data-window', winKey);
+      const dot = document.createElement('i');
+      dot.className = 'cosmic-quota-popover-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      const name = document.createElement('span');
+      name.className = 'cosmic-quota-popover-name';
+      const val = document.createElement('strong');
+      val.className = 'cosmic-quota-popover-val';
+      row.append(dot, name, val);
+      return { row, name, val };
+    };
+    const r5 = makeRow('5h');
+    quotaRow5h = r5.row;
+    quotaRow5hLabel = r5.name;
+    quotaRow5hVal = r5.val;
+    const rw = makeRow('weekly');
+    quotaRowW = rw.row;
+    quotaRowWLabel = rw.name;
+    quotaRowWVal = rw.val;
+    quotaPopover.append(quotaPopoverHead, quotaRow5h, quotaRowW);
+
+    if (typeof quotaMeter.addEventListener === 'function') {
+      quotaMeter.addEventListener('pointerenter', showQuotaPopover, { signal: listener.signal });
+      quotaMeter.addEventListener('pointerleave', hideQuotaPopover, { signal: listener.signal });
+      quotaMeter.addEventListener('focusin', showQuotaPopover, { signal: listener.signal });
+      quotaMeter.addEventListener('focusout', hideQuotaPopover, { signal: listener.signal });
+    }
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('scroll', hideQuotaPopover, { capture: true, passive: true, signal: listener.signal });
+    }
+    return quotaMeter;
+  }
 
   function ensureContextMeter() {
     if (contextMeter) return contextMeter;
@@ -934,29 +1210,85 @@ function makeCosmicComposerTelemetry(host, ui) {
     }).format(contextRatio)) : '';
     const texts = hasContext ? [...leading, contextText] : leading;
     label = texts.join(' · ');
-    const canRenderRing = hasContext
-      && typeof document.createElementNS === 'function'
+
+    const canRenderSvg = typeof document.createElementNS === 'function'
       && typeof chip.replaceChildren === 'function';
-    if (canRenderRing) {
-      const level = contextRatio >= 0.85 ? 'high' : contextRatio >= 0.6 ? 'warn' : 'normal';
-      const sig = `${label}|${contextRatio.toFixed(4)}|${level}`;
-      if (renderedSignature !== sig) {
+    const quotaInfo = canRenderSvg ? cosmicExtractPoolQuota(quotaGroups, activeModelHint()) : null;
+    const hasQuota = Boolean(quotaInfo);
+
+    if (canRenderSvg && (hasQuota || hasContext)) {
+      let quotaSig = '';
+      if (hasQuota) {
+        ensureQuotaMeter();
+        const pctFmt = new Intl.NumberFormat(ui.code, { style: 'percent' });
+        const pct5h = quotaInfo.fiveHour !== null ? pctFmt.format(quotaInfo.fiveHour) : null;
+        const pctW = quotaInfo.weekly !== null ? pctFmt.format(quotaInfo.weekly) : null;
+        const lvl5h = cosmicQuotaSeverity(quotaInfo.fiveHour);
+        const lvlW = cosmicQuotaSeverity(quotaInfo.weekly);
+        const worst = cosmicWorstQuotaLevel(lvl5h, lvlW);
+        const applyHalfArc = (arc, fraction, lvl) => {
+          arc.setAttribute('data-level', lvl);
+          if (fraction === null || fraction <= 0) {
+            arc.setAttribute('stroke-dashoffset', quotaHalfArcLen.toFixed(2));
+            arc.setAttribute('data-empty', 'true');
+          } else {
+            const visible = Math.max(fraction, 0.04);
+            arc.setAttribute('stroke-dashoffset', (quotaHalfArcLen * (1 - visible)).toFixed(2));
+            if (typeof arc.removeAttribute === 'function') arc.removeAttribute('data-empty');
+            else arc.setAttribute('data-empty', 'false');
+          }
+        };
+        applyHalfArc(quotaTopArc, quotaInfo.fiveHour, lvl5h);
+        applyHalfArc(quotaBottomArc, quotaInfo.weekly, lvlW);
+        quotaMeter.setAttribute('data-level', worst);
+        const fullTitle = quotaInfo.poolName + ' · ' + ui.t('fiveHours') + ' ' + (pct5h ?? '—') + ' · ' + ui.t('weekly') + ' ' + (pctW ?? '—');
+        quotaMeter.setAttribute('aria-label', fullTitle);
+        const reset5h = formatResetCompact(quotaInfo.fiveHourReset);
+        const resetW = formatResetCompact(quotaInfo.weeklyReset);
+        quotaPopoverHead.textContent = quotaInfo.poolName;
+        quotaRow5h.setAttribute('data-level', lvl5h);
+        quotaRow5hLabel.textContent = ui.t('fiveHours');
+        quotaRow5hVal.textContent = (pct5h ?? '—') + (reset5h ? ' · ' + reset5h : '');
+        quotaRowW.setAttribute('data-level', lvlW);
+        quotaRowWLabel.textContent = ui.t('weekly');
+        quotaRowWVal.textContent = (pctW ?? '—') + (resetW ? ' · ' + resetW : '');
+        quotaSig = quotaInfo.poolName + '|' + (pct5h ?? '') + '|' + (pctW ?? '') + '|' + worst;
+      }
+
+      const level = hasContext ? (contextRatio >= 0.85 ? 'high' : contextRatio >= 0.6 ? 'warn' : 'normal') : '';
+      const sig = `${label}|${hasContext ? contextRatio.toFixed(4) : ''}|${level}|${quotaSig}`;
+      if (renderedSignature !== sig || lastQuotaSig !== quotaSig) {
         renderedSignature = sig;
-        ensureContextMeter();
-        const visibleRatio = contextRatio > 0 ? Math.max(contextRatio, 0.03) : 0;
-        const offset = ringCircumference * (1 - visibleRatio);
-        contextArc.setAttribute('stroke-dashoffset', offset.toFixed(2));
-        contextMeter.setAttribute('data-level', level);
-        contextLabel.textContent = contextText;
-        if (leading.length > 0) {
+        lastQuotaSig = quotaSig;
+        const nodes = [];
+        if (hasQuota) nodes.push(quotaMeter);
+        if (hasQuota && (leading.length > 0 || hasContext)) nodes.push(quotaSepSpan);
+        if (hasContext) {
+          ensureContextMeter();
+          const visibleRatio = contextRatio > 0 ? Math.max(contextRatio, 0.03) : 0;
+          const offset = ringCircumference * (1 - visibleRatio);
+          contextArc.setAttribute('stroke-dashoffset', offset.toFixed(2));
+          contextMeter.setAttribute('data-level', level);
+          contextLabel.textContent = contextText;
+          if (leading.length > 0) {
+            metaSpan.textContent = leading.join(' · ');
+            nodes.push(metaSpan, sepSpan, contextMeter);
+          } else {
+            nodes.push(contextMeter);
+          }
+        } else if (leading.length > 0) {
+          if (!metaSpan) {
+            metaSpan = document.createElement('span');
+            metaSpan.className = 'cosmic-composer-meta';
+          }
           metaSpan.textContent = leading.join(' · ');
-          chip.replaceChildren(metaSpan, sepSpan, contextMeter);
-        } else {
-          chip.replaceChildren(contextMeter);
+          nodes.push(metaSpan);
         }
+        chip.replaceChildren(...nodes);
       }
     } else {
       renderedSignature = '';
+      lastQuotaSig = '';
       if (chip.textContent !== label) chip.textContent = label;
     }
     render();
@@ -965,7 +1297,10 @@ function makeCosmicComposerTelemetry(host, ui) {
   function render() {
     const competing = card?.querySelector('#ag-pulse-status-bar,[data-ag-prism-pulse-bar]');
     const toolbar = card?.querySelector('[data-testid="input-box-bottom-toolbar"], .agy-composer-footer');
-    if (competing || !toolbar || !label) {
+    const canShowQuota = typeof document.createElementNS === 'function'
+      && typeof chip.replaceChildren === 'function'
+      && Boolean(cosmicExtractPoolQuota(quotaGroups, activeModelHint()));
+    if (competing || !toolbar || (!label && !canShowQuota)) {
       chip.remove();
       return;
     }
@@ -1036,6 +1371,7 @@ function makeCosmicComposerTelemetry(host, ui) {
       const next = chat?.getAttribute?.('data-cascade-id') || '';
       const competing = Boolean(inputCard?.querySelector?.('#ag-pulse-status-bar,[data-ag-prism-pulse-bar]'));
       if (next === id && inputCard === card) {
+        syncQuotaFromHost();
         if (working !== busy || suppressed !== competing) {
           working = busy;
           suppressed = competing;
@@ -1043,7 +1379,7 @@ function makeCosmicComposerTelemetry(host, ui) {
           if (suppressed) pause();
           else schedule();
         }
-        render();
+        localize();
         return;
       }
       pause();
@@ -1054,11 +1390,18 @@ function makeCosmicComposerTelemetry(host, ui) {
       attempts = 0;
       snapshot = undefined;
       label = '';
-      render();
+      syncQuotaFromHost();
+      localize();
       schedule();
     },
     destroy() {
       listener.abort();
+      cosmicQuotaListeners.delete(onQuotaUpdate);
+      quotaStoreUnsub?.();
+      quotaStoreUnsub = null;
+      subscribedQuotaStore = null;
+      hideQuotaPopover();
+      quotaPopover?.remove?.();
       pause();
       chip.remove();
     },

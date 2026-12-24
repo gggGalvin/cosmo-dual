@@ -98,6 +98,7 @@ function mountCosmicOrigin(shaderSource, updateInterface, coldStart, ui, changeL
   let themeModeProvider;
   let gradient;
   let logoStar;
+  let logoRingFront;
   let active = false;
   let browserHole = false;
   let gone = false;
@@ -506,14 +507,14 @@ function mountCosmicOrigin(shaderSource, updateInterface, coldStart, ui, changeL
     if (!last || lowMotion()) sidebarWidth = sidebarTarget;
     const bounds = composerBounds = inputCard?.getBoundingClientRect();
     mask = bounds ? [bounds.left / width, bounds.right / width] : [0.28, 0.89];
-    const splashing = Boolean(splash?.playing);
+    const splashing = Boolean(splash);
     const rich = mode === 'immersive' && !reducedQuality && !splashing;
-    const budget = splashing ? 512 : reducedQuality ? 720 : rich ? 1200 : 960;
-    const skyScale = Math.min(1, budget / Math.max(width, height), Math.sqrt((splashing ? 260000 : 760000) / (width * height)));
+    const budget = splashing ? 640 : reducedQuality ? 720 : rich ? 1200 : 960;
+    const skyScale = Math.min(1, budget / Math.max(width, height), Math.sqrt((splashing ? 360000 : 760000) / (width * height)));
     const skyWidth = Math.max(1, Math.round(width * skyScale));
     const skyHeight = Math.max(1, Math.round(height * skyScale));
     if (drawing && !drawing.resizeSky(skyWidth, skyHeight)) useFallback();
-    const pixels = splashing ? 780000 : reducedQuality ? 1500000 : rich ? 5400000 : 3800000;
+    const pixels = splashing ? 1050000 : reducedQuality ? 1500000 : rich ? 5400000 : 3800000;
     const dprCap = (splashing || reducedQuality) ? 1 : rich ? 1.75 : 1.5;
     const scale = drawing ? Math.min(devicePixelRatio || 1, dprCap, drawing.maxDimension / Math.max(width, height),
       Math.sqrt(pixels / (width * height))) : skyScale;
@@ -893,7 +894,7 @@ function mountCosmicOrigin(shaderSource, updateInterface, coldStart, ui, changeL
       slowFrames = 0;
       return;
     }
-    const cap30 = (!focused && splash) || reducedQuality;
+    const cap30 = reducedQuality;
     if (!cap30) {
       frame = requestAnimationFrame(now => quietly(() => draw(now)));
       return;
@@ -948,15 +949,15 @@ function mountCosmicOrigin(shaderSource, updateInterface, coldStart, ui, changeL
     splash?.advance(elapsed, ready);
     const isSplashing = Boolean(splash?.playing);
     if (lastSplashing && !isSplashing) {
-      needsSize = true;
       quietly(update);
     }
     lastSplashing = isSplashing;
     intro = splash?.cameraBlend ?? 0;
     ascent = splash?.cameraRise ?? 0;
+    const splashMoving = Boolean(splash && (!isSplashing || (ascent > 0 && ascent < 1)));
     const codeStep = isSplashing ? Infinity : 45;
-    const skyStep = isSplashing ? (ascent > 0 && ascent < 1 ? 100 : 180) : (splash || passage !== goal ? 34 : 50);
-    const webglStep = isSplashing ? 32 : 0;
+    const skyStep = splashMoving ? (reducedQuality ? 32 : 0) : (isSplashing ? 50 : (passage !== goal ? 34 : 50));
+    const webglStep = 0;
     const refreshCode = isSplashing ? refreshAll : (refreshAll || now - codeAt >= codeStep);
     const refreshSky = refreshAll || now - skyAt >= skyStep;
     const refreshWebgl = refreshAll || refreshSky || now - webglAt >= webglStep;
@@ -1078,6 +1079,8 @@ function mountCosmicOrigin(shaderSource, updateInterface, coldStart, ui, changeL
     gradient = undefined;
     logoStar?.remove();
     logoStar = undefined;
+    logoRingFront?.remove();
+    logoRingFront = undefined;
     themeToggle?.remove();
     locationRow?.removeAttribute('data-cosmic-location-row');
     locationRow = undefined;
@@ -1408,6 +1411,17 @@ function mountCosmicOrigin(shaderSource, updateInterface, coldStart, ui, changeL
 
   function setGradient(greeting, force = false) {
     const svg = greeting?.querySelector('svg.home-greeting-mark');
+    if (greeting) {
+      if (!logoRingFront) {
+        logoRingFront = doc.createElement('span');
+        logoRingFront.className = 'cosmic-logo-ring-front';
+        logoRingFront.setAttribute('data-cosmic-owned', '');
+        logoRingFront.setAttribute('aria-hidden', 'true');
+      }
+      if (logoRingFront.parentElement !== greeting) greeting.append(logoRingFront);
+    } else if (logoRingFront) {
+      logoRingFront.remove();
+    }
     if (greeting && isDawn) {
       if (!logoStar) {
         logoStar = doc.createElement('span');
@@ -1482,7 +1496,7 @@ function mountCosmicOrigin(shaderSource, updateInterface, coldStart, ui, changeL
         if (allowSplash && !lowMotion()) {
           splash = mountCosmicSplash(doc, layer, invalidate, () => {
             splash = undefined;
-            invalidate();
+            invalidate(true);
           }, soundEnabled, isDawn);
         }
         allowSplash = false;
@@ -1699,6 +1713,7 @@ function mountCosmicOrigin(shaderSource, updateInterface, coldStart, ui, changeL
     drawing?.dispose();
     gradient?.remove();
     logoStar?.remove();
+    logoRingFront?.remove();
     themeToggle?.remove();
     settings?.remove();
     locationRow?.removeAttribute('data-cosmic-location-row');

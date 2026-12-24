@@ -5,6 +5,7 @@ if (!globalThis.__cosmicOrigin) {
   let telemetry;
   let effort;
   let caret;
+  let sidebarLoader;
   let style;
   let observer;
   const client = cosmicHostClient;
@@ -39,6 +40,7 @@ if (!globalThis.__cosmicOrigin) {
     if (!telemetry) telemetry = makeCosmicComposerTelemetry(client, ui);
     if (!effort) effort = makeCosmicEffortSlider(ui);
     if (!caret && typeof makeCosmicCaret === 'function') caret = makeCosmicCaret();
+    if (!sidebarLoader && typeof makeCosmicSidebarLoader === 'function') sidebarLoader = makeCosmicSidebarLoader();
     syncLanguage();
   }
   function deactivate() {
@@ -52,6 +54,8 @@ if (!globalThis.__cosmicOrigin) {
     effort = undefined;
     caret?.destroy();
     caret = undefined;
+    sidebarLoader?.destroy();
+    sidebarLoader = undefined;
     delete document.documentElement.dataset.cosmicLanguage;
   }
   function setEnabled(next) {
@@ -79,6 +83,7 @@ if (!globalThis.__cosmicOrigin) {
       telemetry?.update(chat, inputCard, working);
       effort?.update();
       caret?.update();
+      sidebarLoader?.update(working);
     }, deferActivate, ui, code => {
       if (ui.set(code)) syncLanguage();
     }, enabled, setEnabled);
@@ -95,6 +100,7 @@ if (!globalThis.__cosmicOrigin) {
         telemetry?.destroy();
         effort?.destroy();
         caret?.destroy();
+        sidebarLoader?.destroy();
         style?.remove();
         delete document.documentElement.dataset.cosmicLanguage;
         delete globalThis.__cosmicOrigin;

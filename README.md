@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-v0.2.15-1f2328?style=flat-square&logo=apple" alt="macOS v0.2.15" />
-  <img src="https://img.shields.io/badge/Windows-v0.2.20-0078d4?style=flat-square&logo=windows" alt="Windows v0.2.20" />
+  <img src="https://img.shields.io/badge/Windows-v0.2.21-0078d4?style=flat-square&logo=windows" alt="Windows v0.2.21" />
   <img src="https://img.shields.io/badge/Antigravity-2.36.0-6366f1?style=flat-square" alt="Antigravity 2.36.0" />
   <img src="https://img.shields.io/badge/Node.js-22%2B%20(Zero%20Deps)-339933?style=flat-square&logo=node.js" alt="Node.js 22+ Zero Dependencies" />
   <img src="https://img.shields.io/badge/License-MIT-8b5cf6?style=flat-square" alt="MIT License" />
@@ -34,7 +34,7 @@
 | ![深空星渊主页](assets/screenshots/03-dark-cosmos-home.png) | ![白夜星云主页](assets/screenshots/04-light-nebula-home.png) |
 
 ### 真实用量、活跃热力矩阵与模型配额看板
-主页集成「模型配额」「概览」「模型」三大视图：实时呈现 Gemini、Claude / GPT 的 5 小时窗口与周配额、Token 总量、缓存命中率与每日活跃热力矩阵。跨窗口共享 5 分钟本地缓存，内置手动刷新冷却与限流退避保护。
+主页集成「模型配额」「概览」「模型」三大视图：实时呈现 Gemini、Claude / GPT 的 5 小时窗口与周配额、Token 总量、缓存命中率与每日活跃热力矩阵。白夜星云配额条升级柔和连续渐变与内部晶体高光，跨窗口共享 5 分钟本地缓存，内置手动刷新冷却与限流退避保护。
 
 ![真实用量与配额看板双主题对照](assets/screenshots/05-dashboard-dual.png)
 
@@ -44,7 +44,7 @@
 ![流光多档推理滑杆双主题对照](assets/screenshots/06-effort-slider-dual.png)
 
 ### 沉浸对话与对话级实时遥测
-完整保留宿主 Markdown、表格、代码块与原生输入交互，底部输入区实时展示生成速率（`tok/s`）、缓存命中率与上下文占比。
+完整保留宿主 Markdown、表格、代码块与原生输入交互，底部输入区实时展示生成速率（`tok/s`）、缓存命中率、上下文占比环与 5h 与周配额双环微件（悬停弹出详情气泡）；侧边栏运行中会话自动以侧边栏 5×5 脉冲点阵思考动效替换原生 2×2 圆点（不遮挡悬停按钮）。
 
 ![沉浸对话与实时遥测双主题对照](assets/screenshots/07-chat-telemetry-dual.png)
 
@@ -153,7 +153,8 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\windows\run-wi
 │   ├── splash.js           # 5 秒粒子开屏品牌动画
 │   ├── splash-sound.js     # Web Audio 合成启动音效
 │   ├── code-rain.js        # 装饰性代码雨（内置样例，不读取本地文件）
-│   └── caret.js            # 输入区光效与光标细节
+│   ├── caret.js            # 输入区光效与光标细节
+│   └── sidebar-loader.js   # 侧边栏 5×5 脉冲点阵思考动效
 ├── windows/                # Windows 安装脚本、守护进程与文档
 ├── tests/                  # Node.js 内置单元测试
 └── assets/screenshots/     # 主题展示截图
